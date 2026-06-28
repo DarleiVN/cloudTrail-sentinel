@@ -7,6 +7,14 @@ console = Console()
 BRUTE_FORCE_WINDOW_SIZE = 5
 BRUTE_FORCE_TIME_LIMIT = timedelta(minutes=5)
 
+
+SAFE_BASELINE = {
+    "privilege_escalation": {
+        "usuarios_autorizados": ["cloudtrail-sentinel-reader"],
+        "motivo": "Setup de infraestrutura programática isolada do portfólio técnico."
+    }
+}
+
 def detect_brute_force(events):
     alerts = []
     login_events = [e for e in events if e["EventName"] == "ConsoleLogin"]
@@ -31,7 +39,7 @@ def detect_brute_force(events):
             if prev_failed and success:
                 alerts.append({
                     "rule": "brute_force", "severity": "Alta", "username": username,
-                    "source_ip": event["CloudTrailEvent"]["sourceIPAddress"],
+                    "source_ip": event["CloudTrailEvent"].get("sourceIPAddress", "0.0.0.0"),
                     "window_start": first_time, "window_end": last_time,
                     "detail": "Múltiplas falhas de login seguidas de sucesso."
                 })
@@ -44,6 +52,13 @@ def detect_privilege_escalation(events):
 
     for ce in create_users:
         created_user = ce["CloudTrailEvent"].get("requestParameters", {}).get("userName")
+        
+        # ------------------------------------------------------------------
+        # APLICAÇÃO DO TUNING: Filtra o falso positivo se o usuário for conhecido
+        # ------------------------------------------------------------------
+        if created_user in SAFE_BASELINE["privilege_escalation"]["usuarios_autorizados"]:
+            continue # Ignora o disparo do alerta pois faz parte da linha de base segura
+            
         c_time = ce["EventTime"]
         
         follow_ups = [
@@ -55,8 +70,9 @@ def detect_privilege_escalation(events):
         if follow_ups:
             alerts.append({
                 "rule": "privilege_escalation", "severity": "Alta", "username": created_user,
-                "source_ip": ce["CloudTrailEvent"]["sourceIPAddress"], "window_start": c_time, "window_end": follow_ups[-1]["EventTime"],
-                "detail": f"Usuário criado e logo em seguida recebeu privilégios ou chaves."
+                "source_ip": ce["CloudTrailEvent"].get("sourceIPAddress", "0.0.0.0"), 
+                "window_start": c_time, "window_end": follow_ups[-1]["EventTime"],
+                "detail": "Usuário criado recebeu privilégios ou chaves administrativas em curto intervalo."
             })
     return alerts
 
@@ -66,8 +82,9 @@ def detect_off_hours_activity(events):
         if e["EventName"] == "DeleteSecurityGroup" and (0 <= e["EventTime"].hour < 6):
             alerts.append({
                 "rule": "off_hours_activity", "severity": "Média", "username": e["Username"],
-                "source_ip": e["CloudTrailEvent"]["sourceIPAddress"], "window_start": e["EventTime"], "window_end": e["EventTime"],
-                "detail": f"Modificação crítica de infraestrutura realizada na madrugada ({e['EventTime'].strftime('%H:%M')})."
+                "source_ip": e["CloudTrailEvent"].get("sourceIPAddress", "0.0.0.0"), 
+                "window_start": e["EventTime"], "window_end": e["EventTime"],
+                "detail": f"Modificação de infraestrutura crítica realizada de madrugada ({e['EventTime'].strftime('%H:%M')})."
             })
     return alerts
 
@@ -77,8 +94,9 @@ def detect_log_tampering(events):
         if e["EventName"] == "StopLogging":
             alerts.append({
                 "rule": "log_tampering", "severity": "Crítica", "username": e["Username"],
-                "source_ip": e["CloudTrailEvent"]["sourceIPAddress"], "window_start": e["EventTime"], "window_end": e["EventTime"],
-                "detail": "Tentativa de desativar os logs de auditoria do CloudTrail."
+                "source_ip": e["CloudTrailEvent"].get("sourceIPAddress", "0.0.0.0"), 
+                "window_start": e["EventTime"], "window_end": e["EventTime"],
+                "detail": "Tentativa de desativação dos logs de auditoria do AWS CloudTrail."
             })
     return alerts
 
