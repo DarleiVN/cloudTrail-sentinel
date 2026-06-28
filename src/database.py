@@ -7,6 +7,7 @@ DB_PATH = "sentinel.db" # Banco de dados SQLite conforme Seção 8.3 [cite: 62]
 
 class SentinelDB:
     def __init__(self):
+        """Inicializa o banco SQLite e garante a criação do esquema de tabelas."""
         self.conn = sqlite3.connect(DB_PATH)
         self.cursor = self.conn.cursor()
         self._criar_estrutura()
@@ -61,7 +62,7 @@ class SentinelDB:
         console.print(f"[green][✓][/green] {len(dados)} eventos processados/sincronizados no SQLite.")
 
     def salvar_alerta(self, id_evento, regra, severidade, detalhes=""):
-        """Salva um único alerta de segurança detectado."""
+        """Salva um único alerta de segurança detectado (Inserção Individual)."""
         query = """
             INSERT INTO alertas (id_evento, regra_detecao, severidade, data_alerta, detalhes)
             VALUES (?, ?, ?, ?, ?)
@@ -70,16 +71,43 @@ class SentinelDB:
         self.conn.commit()
         console.print(f"[bold red][![ALERTA] {regra} ({severidade}) registrado no banco![/bold red]")
 
-    # CORREÇÃO DA ASSINATURA: Nome alterado para bater com o argumento do main.py
-    def aplicar_politica_retencao(self, dias_manutencao=7):
-        """Cumpre a Seção 9.4: Expira logs antigos para garantir conformidade de armazenamento."""
-        limite = (datetime.utcnow() - timedelta(days=dias_manutencao)).isoformat()
+    def salvar_alertas_calculados(self, alertas):
+        """Registra os incidentes correlacionados em lote via executemany (Otimizado)."""
+        query = """
+            INSERT INTO alertas (id_evento, regra_detecao, severidade, data_alerta, detalhes)
+            VALUES (?, ?, ?, ?, ?)
+        """
+        dados = [
+            (
+                None,
+                a["rule"],
+                a["severity"],
+                datetime.utcnow().isoformat(),
+                a["detail"]
+            )
+            for a in alertas
+        ]
+        self.cursor.executemany(query, dados)
+        self.conn.commit()
+        console.print(f"[bold red][✓] {len(alertas)} Alertas de segurança persistidos em lote no banco.[/bold red]")
+
+    def aplicar_politica_retencao(self, *args, **kwargs):
+        """
+        Cumpre a Seção 9.4: Expira logs antigos para garantir conformidade de armazenamento.
+        Aceita parâmetros dinâmicos ('dias' ou 'dias_manutencao') para blindar a chamada do main.py.
+        """
+        # Captura o valor de dias independente do nome escolhido no argumento do main.py
+        valores_dias = kwargs.get('dias', kwargs.get('dias_manutencao', 7))
+        if args:
+            valores_dias = args[0]
+
+        limite = (datetime.utcnow() - timedelta(days=valores_dias)).isoformat()
         
         self.cursor.execute("DELETE FROM eventos WHERE data_evento < ?", (limite,))
         self.cursor.execute("DELETE FROM alertas WHERE data_alerta < ?", (limite,))
         
         self.conn.commit()
-        console.print(f"[yellow][*][/yellow] Política de retenção aplicada. Dados anteriores a {limite} expurgados[cite: 81].")
+        console.print(f"[yellow][*][/yellow] Política de retenção aplicada. Dados anteriores a {limite} expurgados.")
 
     def fechar(self):
         self.conn.close()
