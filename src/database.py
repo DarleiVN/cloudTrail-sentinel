@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from rich.console import Console
 
 console = Console()
-DB_PATH = "sentinel.db" # Banco de dados SQLite conforme Seção 8.3 [cite: 62]
+DB_PATH = "/opt/sentinel/sentinel.db"
 
 class SentinelDB:
     def __init__(self):

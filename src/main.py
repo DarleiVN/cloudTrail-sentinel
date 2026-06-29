@@ -1,8 +1,12 @@
 import os
-from datetime import datetime, timezone
+from datetime import datetime
+from dotenv import load_dotenv
 from rich.console import Console
 
-# Importações dos teus módulos locais
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+load_dotenv(dotenv_path=os.path.join(BASE_DIR, ".env"))
+
 from pipeline import CloudTrailCollector
 from database import SentinelDB
 from attack_simulator import generate_synthetic_timeline
@@ -10,90 +14,37 @@ from auditors import run_all_audits, print_alerts_table
 
 console = Console()
 
-def normalizar_para_o_motor(eventos):
-    """
-    Garante que tanto eventos reais quanto sintéticos possuam a mesma estrutura
-    interna esperada pelo auditors.py e remove conflitos de fuso horário.
-    """
-    eventos_normalizados = []
-    
-    for e in eventos:
-        # 1. Garante que o EventTime seja datetime "ingênuo" (sem tz) para evitar quebras de comparação
-        dt = e["EventTime"]
-        if isinstance(dt, str):
-            # Se veio string (do banco ou pipeline), converte
-            dt = datetime.fromisoformat(dt.replace("Z", "+00:00"))
-        if dt.tzinfo is not None:
-            dt = dt.replace(tzinfo=None)
-            
-        # 2. Reconstrói o evento garantindo a existência do bloco 'CloudTrailEvent'
-        # exigido pelas regras atuais do auditors.py
-        if "CloudTrailEvent" not in e:
-            # Evento real vindo do pipeline simplificado
-            mock_cloudtrail_event = {
-                "sourceIPAddress": e.get("SourceIPAddress", "0.0.0.0"),
-                "requestParameters": {"userName": e.get("Username")},
-                "responseElements": {"ConsoleLogin": "Success"} # Padrão para eventos reais legítimos
-            }
-            e["CloudTrailEvent"] = mock_cloudtrail_event
-            
-        # Atualiza o campo com o datetime tratado
-        e["EventTime"] = dt
-        eventos_normalizados.append(e)
-        
-    return eventos_normalizados
-
 def executar_pipeline_sentinel():
-    console.print("[bold blue]=== CLOUDTRAIL SENTINEL - EXECUÇÃO DO PIPELINE ===[/bold blue]\n")
+    console.print("[bold blue]=== CLOUDTRAIL SENTINEL — ENGINE OPERACIONAL ===[/bold blue]\n")
     
-    # Inicializa o Banco e o Coletor
     db = SentinelDB()
     coletor = CloudTrailCollector()
     
-    # 1. Coleta os dados reais da AWS (últimas 24 horas para dar volume de contexto legítimo)
-    # Se não houver chaves válidas no .env, retornará uma lista vazia de forma segura
+    # 1. Ingestão de dados (Seção 5.3)
     eventos_reais = coletor.coletar_eventos_reais(horas_atras=24)
+    eventos_sinteticos = generate_synthetic_timeline(base_time=datetime.now())
     
-    # 2. Gera os cenários de ataque sintéticos do simulador
-    # Forçamos o uso de datetime ingênuo para alinhar com o padrão padrão do script
-    base_time_simulacao = datetime.now()
-    eventos_sinteticos = generate_synthetic_timeline(base_time=base_time_simulacao)
+    # 2. Fusão e normalização da linha do tempo híbrida/sintética
+    linha_tempo_hibrida = coletor.mesclar_dados_hibridos(eventos_reais, eventos_sinteticos)
     
-    # Converte a marca do simulador para o padrão do banco
-    for es in eventos_sinteticos:
-        es["IsSynthetic"] = True
-        
-    # 3. Mescla as fontes criando os dados híbridos
-    linha_tempo_bruta = coletor.mesclar_dados_hibridos(eventos_reais, eventos_sinteticos)
+    # 3. Persistência da linha do tempo combinada no SQLite (Seção 8.3)
+    db.salvar_eventos(linha_tempo_hibrida)
     
-    # 4. Normaliza estruturas e fusos horários
-    linha_tempo_preparada = normalizar_para_o_motor(linha_tempo_bruta)
+    # 4. Análise e correlação de segurança expandida para 6 regras (Seção 6)
+    console.print("\n[yellow][*][/yellow] Processando regras analíticas de correlação...")
+    alertas_detectados = run_all_audits(linha_tempo_hibrida)
     
-    # 5. Salva a linha do tempo bruta no Banco de Dados para consumo do Grafana
-    # Passamos uma cópia adaptada para string para o SQLite não reclamar de objetos nativos
-    db.salvar_eventos(linha_tempo_preparada)
-    
-    # 6. Executa o Motor de Auditoria sobre a massa de dados limpa
-    console.print("\n[yellow][*][/yellow] Processando regras de correlação de segurança...")
-    alertas_detectados = run_all_audits(linha_tempo_preparada)
-    
-    # 7. Exibe os resultados no terminal
+    # 5. Output visual formatado no terminal via Rich
     print_alerts_table(alertas_detectados)
     
-    # 8. Salva os alertas gerados no Banco de Dados
-    for alerta in alertas_detectados:
-        db.salvar_alerta(
-            id_evento=None,
-            regra=alerta["rule"],
-            severidade=alerta["severity"],
-            detalhes=alerta["detail"]
-        )
-        
-    # [NOVO] 9. Governança: Aplica a retenção antes de fechar o banco
+    # 6. Gravação dos alarmes gerados em lote (Otimizado)
+    db.salvar_alertas_calculados(alertas_detectados)
+    
+    # 7. Governança e Política de Retenção de Dados (Seção 9.4)
     db.aplicar_politica_retencao(dias_manutencao=7)
-        
+    
     db.fechar()
-    console.print("\n[green][✓][/green] Pipeline finalizado com sucesso!")
+    console.print("\n[green][✓][/green] Ciclo operacional do pipeline finalizado com sucesso.")
 
 if __name__ == "__main__":
     executar_pipeline_sentinel()

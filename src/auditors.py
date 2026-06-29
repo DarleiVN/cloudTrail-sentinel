@@ -7,9 +7,6 @@ console = Console()
 BRUTE_FORCE_WINDOW_SIZE = 5
 BRUTE_FORCE_TIME_LIMIT = timedelta(minutes=5)
 
-# ------------------------------------------------------------------
-# SEÇÃO DE TUNING: Linha de Base de Comportamentos Autorizados (Seção 10)
-# ------------------------------------------------------------------
 SAFE_BASELINE = {
     "privilege_escalation": {
         "usuarios_autorizados": ["cloudtrail-sentinel-reader"],

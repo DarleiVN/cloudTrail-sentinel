@@ -8,7 +8,7 @@ console = Console()
 
 class CloudTrailCollector:
     def __init__(self):
-        """Inicializa o cliente Boto3 consumindo chaves injetadas no ambiente (Seção 8.4)."""
+        """Inicializa o SDK Boto3 com as credenciais injetadas via dotenv (Seção 8.2)."""
         self.client = boto3.client(
             'cloudtrail',
             aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
@@ -17,10 +17,10 @@ class CloudTrailCollector:
         )
 
     def coletar_eventos_reais(self, horas_atras=24):
-        """Executa a chamada LookupEvents e descompacta a subestrutura JSON string (Seção 5.3)."""
-        console.print(f"[yellow][*][/yellow] Consultando histórico real da API AWS CloudTrail...")
+        """Consome a API LookupEvents e extrai os nós internos de JSON (Seção 5.3)."""
+        console.print(f"[yellow][*][/yellow] Iniciando varredura via SDK Boto3 na conta AWS...")
         
-        # O SDK Boto3 exige datetimes conscientes com fuso horário (Aware) para filtragem
+    
         limite_tempo = datetime.now(timezone.utc) - timedelta(hours=horas_atras)
         eventos_reais = []
 
@@ -30,40 +30,39 @@ class CloudTrailCollector:
 
             for pagina in paginas:
                 for evento in pagina.get('Events', []):
-                    # Descompactação crítica do nó string retornado pela AWS
-                    raw_cloudtrail_str = evento.get("CloudTrailEvent", "{}")
+                    # Descompactação obrigatória da string JSON da AWS
+                    raw_str = evento.get("CloudTrailEvent", "{}")
                     try:
-                        log_parsed = json.loads(raw_cloudtrail_str)
+                        log_descompactado = json.loads(raw_str)
                     except (json.JSONDecodeError, TypeError):
-                        log_parsed = {}
+                        log_descompactado = {}
 
-                    # Normalização idêntica para não quebrar o motor linear (Seção 4)
                     eventos_reais.append({
                         "EventId": evento.get("EventId"),
                         "EventName": evento.get("EventName"),
-                        "EventTime": evento.get("EventTime"),  # Datetime nativo do Boto3
+                        "EventTime": evento.get("EventTime"), # Objeto datetime nativo da AWS
                         "Username": evento.get("Username"),
-                        "CloudTrailEvent": log_parsed,
-                        "IsSynthetic": False  # Metadado interno de auditoria (Seção 5.3)
+                        "CloudTrailEvent": log_descompactado,
+                        "IsSynthetic": False # Metadado explícito para auditoria (Seção 5.3)
                     })
             
-            console.print(f"[green][✓][/green] {len(eventos_reais)} eventos reais importados da AWS.")
+            console.print(f"[green][✓][/green] {len(eventos_reais)} eventos REAIS importados da AWS.")
             return eventos_reais
 
         except Exception as e:
-            console.print(f"[red][X] Erro de conexão com a API AWS:[/red] {e}")
-            console.print("[yellow][!] Solução de contorno Híbrida ativa:[/yellow] Operando exclusivamente com a massa simulada.")
+            console.print(f"[red][X] Falha na API real da AWS ou chaves ausentes.[/red]")
+            console.print("[yellow][!] Fallback ativo:[/yellow] Prosseguindo em modo de Laboratório Sintético Puro.")
             return []
 
     def mesclar_dados_hibridos(self, reais, sinteticos):
-        """Mescla e ordena cronologicamente a linha do tempo (Seção 4)."""
+        """Unifica as fontes e remove os fusos horários para compatibilidade com o motor."""
         linha_tempo = reais + sinteticos
         
-        # Normalização de datetimes conscientes vs ingênuos para evitar colisão de tipos no Python
+       
         for e in linha_tempo:
             if hasattr(e["EventTime"], "tzinfo") and e["EventTime"].tzinfo is not None:
                 e["EventTime"] = e["EventTime"].replace(tzinfo=None)
                 
-        # Ordenação cronológica estrita para garantir a eficácia da janela deslizante do motor
+        # Ordenação cronológica estrita para garantir a janela deslizante
         linha_tempo.sort(key=lambda x: x["EventTime"])
         return linha_tempo
